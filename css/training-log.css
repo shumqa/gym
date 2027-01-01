@@ -1,30 +1,128 @@
-/* Set-by-set workout journal */
-.set-log { margin:0 14px 14px 52px; border-top:1px solid var(--border); }
-.set-log > summary { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:11px 0 8px; color:var(--text2); font-size:11px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; cursor:pointer; list-style:none; }
-.set-log > summary::-webkit-details-marker { display:none; }
-.set-log > summary::after { content:'＋'; color:var(--accent); font-size:15px; }
-.set-log[open] > summary::after { content:'−'; }
-.set-count { margin-left:auto; color:var(--accent); font-size:10px; letter-spacing:0; text-transform:none; }
-.set-log-content { padding:4px 0 12px; }
-.set-previous { margin:0 0 9px; color:var(--text3); font-size:10px; }
-.set-previous strong { color:var(--text2); font-weight:600; }
-.set-table-wrap { width:100%; overflow-x:auto; margin:0 0 10px; }
-.set-table { width:100%; border-collapse:collapse; font-size:11px; white-space:nowrap; }
-.set-table th { padding:7px 6px; color:var(--text3); font-size:9px; font-weight:600; text-align:left; text-transform:uppercase; letter-spacing:.06em; border-bottom:1px solid var(--border); }
-.set-table td { padding:8px 6px; border-bottom:1px solid var(--border); color:var(--text2); }
-.set-table td:nth-child(2) { color:var(--accent); font-weight:700; }
-.set-delete { width:23px; height:23px; border:1px solid var(--border); border-radius:6px; color:var(--text3); background:transparent; cursor:pointer; font-size:16px; line-height:1; }
-.set-delete:hover { border-color:var(--danger); color:var(--danger); }
-.set-empty { margin:0 0 10px; color:var(--text3); font-size:10px; line-height:1.5; }
-.set-log-form { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)) auto; gap:7px; align-items:end; }
-.set-log-form label { min-width:0; display:flex; flex-direction:column; gap:5px; }
-.set-log-form label span { color:var(--text3); font-size:9px; font-weight:600; }
-.set-log-form input, .set-log-form select { min-width:0; width:100%; height:36px; padding:7px; border:1px solid var(--border); border-radius:7px; background:var(--surface2); color:var(--text); font:12px 'DM Sans',sans-serif; }
-.set-log-form input:focus, .set-log-form select:focus { outline:1px solid var(--accent); border-color:var(--accent); }
-.set-add-btn { width:auto; min-height:36px; padding:7px 11px; font:12px 'DM Sans',sans-serif; letter-spacing:0; white-space:nowrap; }
-.set-help { margin-top:8px; color:var(--text3); font-size:9px; line-height:1.5; }
-@media (max-width:600px) {
-  .set-log { margin-left:14px; }
-  .set-log-form { grid-template-columns:repeat(2,minmax(0,1fr)); }
-  .set-add-btn { width:100%; grid-column:1/-1; }
+/* Journal layout follows the width of its workout row or catalogue card. */
+.set-log {
+  min-width: 0;
+  container: journal / inline-size;
+  font-variant-numeric: tabular-nums;
+}
+.set-log [hidden] { display: none !important; }
+.set-log > summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 47px;
+  color: var(--text2);
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+  list-style: none;
+}
+.set-log > summary::-webkit-details-marker { display: none; }
+.set-log > summary svg { color: var(--text2); }
+.set-log[open] > summary svg { transform: rotate(180deg); }
+.set-log > summary:hover, .set-count { color: var(--accent); }
+.set-count { margin-left: auto; font-size: 12px; }
+.set-log-content { color: var(--text); }
+.set-previous, .set-help { margin: 0; color: var(--text2); font-size: 12px; line-height: 1.5; }
+.set-previous { margin-bottom: 12px; }
+.set-previous strong { color: var(--text); }
+.log-rows { margin: 0 0 13px; padding: 0; list-style: none; }
+.log-row {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) max-content 38px 38px;
+  align-items: center;
+  min-height: 45px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text2);
+  font-size: 13px;
+}
+.log-row strong { color: var(--text); font-weight: 700; overflow-wrap: anywhere; }
+.log-row.log-editing strong, .log-row.log-editing .log-number { color: var(--accent); }
+.log-effort { margin-inline: 5px 9px; font-size: 12px; }
+.log-action {
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 9px;
+  color: var(--text2);
+  cursor: pointer;
+  width: 38px;
+  min-height: 38px;
+}
+.log-action:hover { background: var(--surface2); color: var(--accent); }
+.set-delete:hover { color: var(--danger); }
+.set-log-form { margin: 0; }
+.log-header, .log-fields, .log-duration, .log-save { display: flex; align-items: center; gap: 8px; }
+.log-header { justify-content: space-between; margin-bottom: 12px; font-size: 14px; }
+.log-switch {
+  display: inline-flex;
+  border-radius: 10px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+.log-switch button {
+  color: var(--text2);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  padding: 6px 12px;
+  min-height: 31px;
+  cursor: pointer;
+}
+.log-switch button[aria-pressed=true] { background: var(--surface2); color: var(--text); }
+.log-fields {
+  display: grid;
+  grid-template-columns: 1fr 1.3fr minmax(87px,1fr) 1fr auto;
+  align-items: end;
+}
+.log-fields label { min-width: 0; display: flex; flex-direction: column; gap: 6px; flex: 1; }
+.log-fields label span { font-size: 12px; line-height: 1.25; color: var(--text2); font-weight: 600; }
+.log-fields input, .log-fields select {
+  min-width: 0;
+  width: 100%;
+  height: 44px;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  color: var(--text);
+  background-color: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  font: 600 16px var(--font);
+}
+.log-fields select { padding-right: 0; font-size: 15px; }
+.log-fields input:focus, .log-fields select:focus { border-color: var(--accent); }
+.log-duration { margin: 0; padding: 0; border: 0; gap: 6px; min-width: 0; }
+.log-duration input { padding-inline: 6px; }
+.log-fields input[type=number] { -moz-appearance: textfield; appearance: textfield; }
+.log-fields input::-webkit-outer-spin-button, .log-fields input::-webkit-inner-spin-button { appearance: none; margin: 0; }
+.log-save .btn.set-add-btn {
+  flex: 1;
+  gap: 6px;
+  min-height: 44px;
+  padding: 9px 14px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.set-help { margin-top: 10px; }
+@container journal (max-width: 580px) {
+  .log-fields { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+  .log-save { grid-column: 1/-1; }
+}
+@container journal (max-width: 410px) {
+  .log-fields { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .log-switch button { padding-inline: 9px; }
+  .log-header { font-size: 13px; }
+}
+@container journal (max-width: 265px) {
+  .log-header { align-items: start; flex-direction: column; }
+  .log-row { grid-template-columns: 17px minmax(0,1fr) max-content 36px 36px; font-size: 12px; }
+  .log-effort { margin-right: 1px; }
+  .log-action { width: 36px; }
+  .set-count { font-size: 11px; }
+  .set-log > summary { font-size: 12px; }
 }
