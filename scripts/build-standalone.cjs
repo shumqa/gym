@@ -1,68 +1,58 @@
-/* Build a single-file version without external JS dependencies. Run: node scripts/build-standalone.cjs */
+/* node scripts/build-standalone.cjs after installing development dependencies */
 const fs = require('node:fs');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const ts = require('typescript');
+const root = path.join(__dirname, '..');
+const read = file => fs.readFileSync(path.join(root, file), 'utf8');
+const modules = new Map();
 
-function loadTypeScript() {
-  try { return require('typescript'); } catch { /* Try the global npm installation below. */ }
-  try {
-    const globalRoot = execFileSync('npm', ['root', '-g'], { encoding: 'utf8' }).trim();
-    return require(path.join(globalRoot, 'typescript'));
-  } catch {
-    throw new Error('TypeScript is needed only to rebuild the standalone file. Run "npm install" in the project folder first.');
+// Traverse only modules reachable from the entry point. Relative paths in
+// require calls become stable module identifiers rooted at this project.
+function visit(id) {
+  if (modules.has(id)) return;
+  if (!id.startsWith('js/')) throw new Error('Unsupported script path: ' + id);
+  const compiled = ts.transpileModule(read(id), {
+    fileName: id, reportDiagnostics: true,
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, removeComments: true }
+  });
+  if (compiled.diagnostics.length) throw new Error(id + ': ' + compiled.diagnostics[0].messageText);
+  modules.set(id, '');
+  const source = compiled.outputText.replace(/require\("(\.[^"]+)"\)/g, (_, file) => {
+    const child = path.posix.join(path.posix.dirname(id), file);
+    visit(child);
+    return 'require(' + JSON.stringify(child) + ')';
+  });
+  modules.set(id, JSON.stringify(id) + ':function(require,exports){\n' + source + '\n}');
+}
+visit('js/app.js');
+const script = `(function() {
+  const modules = {${Array.from(modules.values()).join(',\n')}};
+  const cache = Object.create(null);
+  function require(id) {
+    if (!cache[id]) { cache[id] = {}; modules[id](require, cache[id]); }
+    return cache[id];
   }
+  require('js/app.js');
+})();`;
+
+function uri(file) {
+  const mime = { '.png':'image/png', '.svg':'image/svg+xml', '.webp':'image/webp', '.woff2':'font/woff2' }[path.extname(file)];
+  if (!mime) throw new Error('Unknown asset ' + file);
+  return 'data:' + mime + ';base64,' + fs.readFileSync(path.join(root, 'assets', file)).toString('base64');
 }
-
-const ts = loadTypeScript();
-const root = path.resolve(__dirname, '..');
-const sourceDir = path.join(root, 'js');
-const htmlPath = path.join(root, 'index.html');
-const cssFiles = [
-  'css/tokens.css', 'css/layout.css', 'css/components.css', 'css/profile.css',
-  'css/training-log.css', 'css/progress.css', 'css/catalog.css', 'css/responsive.css'
-];
-
-function collect(dir, result = []) {
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) collect(full, result);
-    else if (entry.name.endsWith('.js')) result.push(full);
-  }
-  return result;
-}
-
-const files = collect(sourceDir);
-const modules = files.map(file => {
-  const id = `js/${path.relative(sourceDir, file).split(path.sep).join('/')}`;
-  const source = fs.readFileSync(file, 'utf8');
-  const transpiled = ts.transpileModule(source, {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.CommonJS,
-      removeComments: false
-    },
-    fileName: id
-  }).outputText;
-  return `${JSON.stringify(id)}: function(require, module, exports) {\n${transpiled}\n}`;
-}).join(',\n');
-
-const bundle = `(function(){\n'use strict';\nconst __modules = {\n${modules}\n};\nconst __cache = Object.create(null);\nfunction __resolve(request, parent) {\n  if (!request.startsWith('.')) throw new Error('Unsupported standalone dependency: '+request);\n  const parts = parent.split('/').slice(0,-1);\n  for (const part of request.split('/')) { if (!part || part === '.') continue; if (part === '..') parts.pop(); else parts.push(part); }\n  let id = parts.join('/'); if (!id.endsWith('.js')) id += '.js'; return id;\n}\nfunction __require(id, parent) {\n  if (parent) id = __resolve(id, parent);\n  if (__cache[id]) return __cache[id].exports;\n  const factory = __modules[id]; if (!factory) throw new Error('Module not found: '+id);\n  const module = { exports: {} }; __cache[id] = module;\n  factory((request) => __require(request, id), module, module.exports);\n  return module.exports;\n}\n__require('js/app.js');\n})();`;
-
-let html = fs.readFileSync(htmlPath, 'utf8');
-const faviconSvg = fs.readFileSync(path.join(root, 'assets/favicon.svg'), 'utf8');
-const faviconDataUri = `data:image/svg+xml;base64,${Buffer.from(faviconSvg).toString('base64')}`;
-html = html.replace('href="./assets/favicon.svg"', `href="${faviconDataUri}"`);
-for (const [file, mime] of [['favicon-32.png', 'image/png'], ['favicon.ico', 'image/vnd.microsoft.icon'], ['apple-touch-icon.png', 'image/png']]) {
-  const bytes = fs.readFileSync(path.join(root, 'assets', file));
-  const dataUri = `data:${mime};base64,${bytes.toString('base64')}`;
-  html = html.replace(`href="./assets/${file}"`, `href="${dataUri}"`);
-}
-// A standalone HTML file has no adjacent manifest or PWA icon directory.
-html = html.replace(/\s*<link rel="manifest" href="\.\/site\.webmanifest">/, '');
-const css = cssFiles.map(file => `/* ${file} */\n${fs.readFileSync(path.join(root, file), 'utf8')}`).join('\n\n');
-html = html.replace(/\s*<link rel="stylesheet" href="\.\/css\/[^\"]+">/g, '');
-html = html.replace('</head>', `<style>\n${css}\n</style>\n</head>`);
-html = html.replace('<script type="module" src="./js/app.js"></script>', `<script>\n${bundle}\n</script>`);
-const standalonePath = path.join(root, 'gym-log-standalone.html');
-fs.writeFileSync(standalonePath, html, 'utf8');
-console.log(`Standalone built: ${standalonePath} (${Buffer.byteLength(html)} bytes, ${files.length} JS modules)`);
+const css = [];
+const licenses = ['lucide', 'manrope', 'oswald'].map(name => read('assets/' + name + '-LICENSE.txt')).join('\n');
+const html = read('index.html')
+  .replace(/\s*<link rel="(?:manifest|preload)"[^>]*>/g, '')
+  .replace(/href="\.\/assets\/([^"]+)"/g, (_, file) => 'href="' + uri(file) + '"')
+  .replace(/\s*<link rel="stylesheet" href="\.\/(css\/[^"]+)">/g, (_, file) => {
+    css.push(read(file).replace(/url\(\.\.\/assets\/([^)]+)\)/g, (_, asset) => 'url(' + uri(asset) + ')'));
+    return '';
+  })
+  .replace(/\s*if \(location\.protocol[^\n]+/, '')
+  .replace('</head>', () => '<style>\n' + css.join('\n') + '\n</style>\n</head>')
+  .replace('<script type="module" src="./js/app.js"></script>', () => '<script>\n' +
+    script.replace(/<\/script/gi, '<\\/script') + '\n</script>\n<!--\n' + licenses.replace(/--/g, '- -') + '\n-->');
+fs.writeFileSync(path.join(root, 'gym-log-standalone.html'), html);
+console.log('GYM LOG · ' + modules.size + ' modules, ' + css.length + ' stylesheets, ' + Buffer.byteLength(html) + ' bytes');
+require('./build-worker.cjs');

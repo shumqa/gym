@@ -1,37 +1,22 @@
-/** Theme preference keeps the original plain-string storage format for compatibility. */
-export function applyTheme(theme) {
-  const html = document.documentElement;
-  const moon = document.getElementById('icon-moon');
-  const sun = document.getElementById('icon-sun');
-  if (theme === 'light') {
-    html.setAttribute('data-theme', 'light');
-    if (moon) moon.style.display = 'none';
-    if (sun) sun.style.display = '';
-  } else {
-    html.removeAttribute('data-theme');
-    if (moon) moon.style.display = '';
-    if (sun) sun.style.display = 'none';
-  }
-}
+import { icon, showToast } from '../core/ui.js';
 
-export function toggleTheme() {
-  const next = document.documentElement.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
-  applyTheme(next);
-  try { localStorage.setItem('gym_theme', next); } catch (error) { console.warn('[GYM LOG] Не удалось сохранить тему', error); }
+function applyTheme(theme) {
+  const light = theme === 'light';
+  document.documentElement.dataset.theme = light ? 'light' : 'dark';
+  const trigger = document.getElementById('theme-toggle');
+  trigger.innerHTML = icon(light ? 'moon' : 'sun', 21);
+  trigger.title = light ? 'Включить тёмную тему' : 'Включить светлую тему';
+  trigger.setAttribute('aria-label', trigger.title);
+  document.querySelector('meta[name=theme-color]').content = light ? '#f5f6f7' : '#0d0e10';
 }
 
 export function initTheme() {
-  let saved = 'dark';
-  try {
-    // Supports both the original plain strings and a JSON-encoded value.
-    const raw = localStorage.getItem('gym_theme');
-    if (raw === 'light' || raw === 'dark') saved = raw;
-    else if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed === 'light' || parsed === 'dark') saved = parsed;
-    }
-  } catch (error) {
-    console.warn('[GYM LOG] Не удалось прочитать тему', error);
-  }
-  applyTheme(saved);
+  applyTheme(document.documentElement.dataset.theme);
+  document.getElementById('theme-toggle').onclick = () => {
+    const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+    document.documentElement.classList.add('theme-changing');
+    applyTheme(next);
+    requestAnimationFrame(() => requestAnimationFrame(() => document.documentElement.classList.remove('theme-changing')));
+    try { localStorage.setItem('gym_theme', next); } catch { showToast('Не удалось сохранить тему'); }
+  };
 }
