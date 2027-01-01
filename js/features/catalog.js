@@ -1,77 +1,185 @@
 import { getExerciseLibrary, EXERCISE_CATEGORIES } from '../data/exercise-library.js';
 import { getActiveSessionContext } from './training.js';
 import { renderSetLogger, initSetLog } from './set-log.js';
+import { readJSON, writeJSON } from '../core/storage.js';
+import { icon, equipmentImage, escapeHTML, plural } from '../core/ui.js';
 
-const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, char => ({
-  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-}[char]));
+const FAVORITES_KEY = 'gym_favorites_v1';
+const PAGE_SIZE = 12;
+const normalize = value => String(value).toLocaleLowerCase('ru').replace(/ё/g, 'е')
+  .replace(/[^\p{L}\d]+/gu, ' ').trim();
 
-let root = null;
+let root;
 let searchTerm = '';
 let selectedCategory = 'all';
-let cachedExercises = [];
+let onlyFavorites = false;
+let favorites = new Set();
+let limit = PAGE_SIZE;
+let entries = [];
+let session = null;
+const cards = new Map();
+
+function favoriteLabel(item) {
+  return (favorites.has(item.id) ? 'Убрать из избранного' : 'Добавить в избранное') + ' «' + item.name + '»';
+}
+
+function cardFor(item) {
+  if (cards.has(item.id)) return cards.get(item.id);
+  const card = document.createElement('article');
+  card.className = 'catalog-card';
+  card.dataset.exercise = item.id;
+  const muscles = item.muscles.slice(0, 4).map(escapeHTML).join(' · ');
+  const addLabel = escapeHTML(`Добавить «${item.name}» в план`);
+  card.innerHTML = `
+    <div class="catalog-card-top">
+      ${equipmentImage(item)}
+      <div>
+        <span class="catalog-category">${escapeHTML(item.categoryLabel)}</span>
+        ${item.equipment ? `<span class="catalog-equipment">${escapeHTML(item.equipment)}</span>` : ''}
+      </div>
+      <button class="catalog-star" data-catalog-action="favorite" type="button" aria-pressed="${favorites.has(item.id)}"
+        aria-label="${escapeHTML(favoriteLabel(item))}" title="${escapeHTML(favoriteLabel(item))}">${icon('star', 19)}</button>
+    </div>
+    <h2>${escapeHTML(item.name)}</h2>
+    ${item.note ? `<p class="catalog-note">${escapeHTML(item.note)}</p>` : ''}
+    ${muscles ? `<p class="catalog-muscles">${muscles}</p>` : ''}
+    <div class="catalog-links">
+      <a href="${escapeHTML(item.guideUrl)}" target="_blank" rel="noopener noreferrer" title="${escapeHTML(item.guideSource)}">${escapeHTML(item.guideLabel)} ${icon('external', 13)}</a>
+      <a href="${escapeHTML(item.videoUrl)}" target="_blank" rel="noopener noreferrer" title="YouTube">${escapeHTML(item.videoLabel)} ${icon('external', 13)}</a>
+      <button type="button" data-catalog-action="add" aria-label="${addLabel}">${icon('plus', 15)} В план</button>
+    </div>
+    ${session ? renderSetLogger(item, session.sessionId, session.workoutId, { open: false }) : ''}`;
+  cards.set(item.id, card);
+  return card;
+}
 
 function renderCards() {
-  const list = cachedExercises.filter(item => {
-    const matchesCategory = selectedCategory === 'all' || item.category === selectedCategory;
-    const haystack = `${item.name} ${item.categoryLabel} ${item.equipment} ${item.muscles.join(' ')}`.toLocaleLowerCase('ru');
-    return matchesCategory && haystack.includes(searchTerm.toLocaleLowerCase('ru'));
-  });
-
+  const words = normalize(searchTerm).split(' ').filter(Boolean);
+  const list = entries.filter(({ item, index }) =>
+    (!onlyFavorites || favorites.has(item.id)) &&
+    (selectedCategory === 'all' || item.category === selectedCategory) &&
+    words.every(word => index.includes(word))
+  );
   const target = root.querySelector('#catalog-results');
-  if (!target) return;
+  const more = root.querySelector('[data-catalog-action="more"]');
+  const count = root.querySelector('#catalog-count');
+  count.textContent = `${list.length} ${plural(list.length, ['упражнение', 'упражнения', 'упражнений'])}`;
+  more.hidden = limit >= list.length;
+  if (!more.hidden) more.textContent = 'Показать ещё ' + Math.min(PAGE_SIZE, list.length - limit);
   if (!list.length) {
-    target.innerHTML = `<div class="catalog-empty"><strong>Ничего не найдено</strong><span>Измени запрос или выбери другую группу мышц.</span></div>`;
+    const emptyFavorites = onlyFavorites && !favorites.size;
+    target.innerHTML = `<div class="catalog-empty">
+      ${icon(emptyFavorites ? 'star' : 'search', 29)}
+      <strong>${emptyFavorites ? 'Здесь будут избранные упражнения' : 'Ничего не найдено'}</strong>
+      <span>${emptyFavorites ? 'Нажми на звезду рядом с упражнением, чтобы сохранить его.' : 'Измени запрос или выбери другую группу мышц.'}</span>
+      <button data-catalog-action="reset" type="button" class="btn btn-outline">Показать все упражнения</button>
+    </div>`;
     return;
   }
+  target.replaceChildren(...list.slice(0, limit).map(({ item }) => cardFor(item)));
+}
 
-  const session = getActiveSessionContext();
-  target.innerHTML = list.map(item => `
-    <article class="catalog-card">
-      <div class="catalog-card-top"><span class="catalog-category">${escapeHTML(item.categoryLabel)}</span><span class="catalog-equipment">${escapeHTML(item.equipment)}</span></div>
-      <h3>${escapeHTML(item.name)}</h3>
-      <p class="catalog-note">${escapeHTML(item.note)}</p>
-      <div class="catalog-muscles">${item.muscles.slice(0, 4).map(muscle => `<span>${escapeHTML(muscle)}</span>`).join('')}</div>
-      <div class="catalog-links">
-        <a href="${escapeHTML(item.guideUrl)}" target="_blank" rel="noopener noreferrer" title="${escapeHTML(item.guideSource)}">${escapeHTML(item.guideLabel)} ↗</a>
-        <a href="${escapeHTML(item.videoUrl)}" target="_blank" rel="noopener noreferrer">${escapeHTML(item.videoLabel)} ↗</a>
-      </div>
-      <div class="catalog-source">Источник: ${escapeHTML(item.guideSource)}</div>
-      ${session ? `<div class="catalog-extra-log">${renderSetLogger(item, session.sessionId, session.workoutId)}</div>` : ''}
-    </article>
-  `).join('');
-  const count = root.querySelector('#catalog-count');
-  if (count) count.textContent = `${list.length} упражнений`;
+function filterChanged() {
+  limit = PAGE_SIZE;
+  renderCards();
+}
+
+function catalogAction(event) {
+  const button = event.target.closest('[data-catalog-action]');
+  if (!button) return;
+  switch (button.dataset.catalogAction) {
+    case 'reset':
+      searchTerm = '';
+      selectedCategory = 'all';
+      onlyFavorites = false;
+      root.querySelector('#catalog-search').value = '';
+      root.querySelector('#catalog-category').value = 'all';
+      root.querySelector('[data-catalog-action="filter"]').setAttribute('aria-pressed', 'false');
+      filterChanged();
+      root.querySelector('#catalog-search').focus();
+      return;
+    case 'more': {
+      const firstNew = limit;
+      limit += PAGE_SIZE;
+      renderCards();
+      const next = root.querySelector('#catalog-results').children[firstNew];
+      next?.querySelector('.catalog-star')?.focus({ preventScroll: true });
+      next?.scrollIntoView({ block: 'nearest' });
+      return;
+    }
+    case 'filter':
+      onlyFavorites = !onlyFavorites;
+      button.setAttribute('aria-pressed', String(onlyFavorites));
+      return filterChanged();
+  }
+
+  const id = button.closest('[data-exercise]')?.dataset.exercise;
+  const item = entries.find(entry => entry.item.id === id)?.item;
+  if (!item) return;
+  if (button.dataset.catalogAction === 'add') return window.addToPlan(item);
+  if (button.dataset.catalogAction === 'favorite') {
+    const next = new Set(favorites);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    if (!writeJSON(FAVORITES_KEY, [...next])) return window.showToast?.('Не удалось сохранить избранное');
+    favorites = next;
+    button.setAttribute('aria-pressed', String(favorites.has(id)));
+    button.setAttribute('aria-label', favoriteLabel(item));
+    button.title = favoriteLabel(item);
+    if (onlyFavorites) renderCards();
+    window.showToast?.(favorites.has(id) ? 'Добавлено в избранное' : 'Убрано из избранного');
+  }
 }
 
 export function renderCatalog() {
   if (!root) return;
-  cachedExercises = getExerciseLibrary();
+  const stored = readJSON(FAVORITES_KEY, []);
+  favorites = new Set(Array.isArray(stored) ? stored : []);
+  cards.clear();
+  session = getActiveSessionContext();
+  entries = getExerciseLibrary(session?.workoutId).map(item => ({
+    item, index: normalize([item.name, item.categoryLabel, item.equipment, ...item.muscles].join(' '))
+  }));
+  const categories = EXERCISE_CATEGORIES.filter(category => entries.some(entry => entry.item.category === category.id));
+  if (!categories.some(item => item.id === selectedCategory)) selectedCategory = 'all';
+
   root.innerHTML = `
-    <div class="catalog-heading"><div><div class="section-eyebrow">БИБЛИОТЕКА ДВИЖЕНИЙ</div><h1 class="profile-title">Каталог упражнений</h1><p class="profile-subtitle">Базовые и популярные движения для силовых тренировок. Во время активной сессии подходы можно записывать прямо здесь.</p></div><div class="catalog-total">${cachedExercises.length}<span>упражнений</span></div></div>
-    <section class="catalog-toolbar">
-      <label class="catalog-search"><span aria-hidden="true">⌕</span><input id="catalog-search" type="search" autocomplete="off" placeholder="Найти упражнение, мышцу или оборудование" value="${escapeHTML(searchTerm)}"></label>
-      <label class="catalog-filter-label" for="catalog-category">Группа мышц</label>
-      <select id="catalog-category" class="profile-input"><option value="all">Все группы мышц</option>${EXERCISE_CATEGORIES.map(item => `<option value="${item.id}" ${selectedCategory === item.id ? 'selected' : ''}>${item.label}</option>`).join('')}</select>
-      <div class="catalog-results-count" id="catalog-count"></div>
-    </section>
+    <div class="catalog-heading">
+      <h1 class="page-title">Каталог упражнений</h1>
+      <span class="catalog-results-count" id="catalog-count" role="status" aria-live="polite"></span>
+    </div>
+    <div class="catalog-toolbar" role="search">
+      <label class="catalog-search">
+        ${icon('search', 19)}
+        <input id="catalog-search" type="search" aria-label="Найти упражнение, мышцу или оборудование"
+          autocomplete="off" placeholder="Упражнение, мышца или инвентарь" value="${escapeHTML(searchTerm)}">
+      </label>
+      <select id="catalog-category" aria-label="Группа мышц">
+        <option value="all">Все группы мышц</option>
+        ${categories.map(item => `<option value="${item.id}" ${selectedCategory === item.id ? 'selected' : ''}>${item.label}</option>`).join('')}
+      </select>
+      <button class="catalog-favorites" data-catalog-action="filter" type="button" aria-pressed="${onlyFavorites}">${icon('star', 17)} Избранное</button>
+    </div>
     <div class="catalog-grid" id="catalog-results"></div>
-    <p class="catalog-disclaimer">Внешние материалы открываются в новой вкладке. Часть карточек ведёт на отдельное руководство с демонстрацией; для остальных доступен общий видео-справочник и поиск видео по точному названию упражнения. Смотри технику с учётом оборудования и своих ограничений.</p>
-  `;
-  root.querySelector('#catalog-search')?.addEventListener('input', event => {
-    searchTerm = event.target.value;
-    renderCards();
-  });
-  root.querySelector('#catalog-category')?.addEventListener('change', event => {
-    selectedCategory = event.target.value;
-    renderCards();
-  });
+    <button class="btn btn-outline catalog-more" type="button" data-catalog-action="more" hidden></button>
+    <p class="catalog-disclaimer">Техника и справочник открываются на сайтах Muscle &amp; Strength или ACE Fitness, видео — на YouTube.</p>`;
   renderCards();
 }
 
 export function initCatalog() {
   root = document.getElementById('catalog-content');
-  if (!root) return;
+  if (!root || root.dataset.catalogInitialized === 'true') return;
+  root.dataset.catalogInitialized = 'true';
   initSetLog(root);
-  renderCatalog();
+  root.addEventListener('click', catalogAction);
+  root.addEventListener('input', event => {
+    if (event.target.id !== 'catalog-search') return;
+    searchTerm = event.target.value;
+    filterChanged();
+  });
+  root.addEventListener('change', event => {
+    if (event.target.id !== 'catalog-category') return;
+    selectedCategory = event.target.value;
+    filterChanged();
+  });
 }
